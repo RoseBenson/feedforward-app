@@ -1,0 +1,32 @@
+// Send to Rally: a quick-check quiz built from this assignment's own spelling errors, word-choice upgrades and questions you write for the
+// weak topics. Feedforward never makes up a question or guesses an answer. You preview everything, then download it or copy a link.
+import { ctx } from "./ctx.js";
+import { rallyMaterial, toRallyQuiz, rallyText, rallyPayload, rallyLink, RALLY_LINK_MAX, RALLY_URL } from "./connect.js";
+import { h, icon, put, field, eyebrow, plural, download, slug, copyText, val } from "./ui.js";
+import { notFound } from "./v-classes.js";
+
+export function viewRally(aid) {
+  const m = rallyMaterial(ctx.data, aid); if (!m) return notFound("That assignment is not here.");
+  const box = h("div", { class: "view" }); const st = { spelling: true, words: true, seed: 1, qs: m.topics.map((t) => ({ tag: t.tag, q: "", answers: "" })), extra: { q: "", answers: "" }, link: "", msg: "" };
+  function readQs() { return [...st.qs.map((x, i) => ({ tag: x.tag, q: val(box, `rq-q${i}`) ?? x.q, answers: val(box, `rq-a${i}`) ?? x.answers }))]; }
+  function paint() {
+    const quiz = toRallyQuiz(ctx.data, aid, { spelling: st.spelling, words: st.words, questions: st.qs, seed: st.seed });
+    const enough = quiz.questions.length > 0;
+    const prev = h("ol", { class: "rally-prev" }, ...quiz.questions.map((x) => h("li", {}, h("p", {}, h("strong", {}, x.type === "mc" ? "Multiple choice: " : x.type === "match" ? "Matching: " : "Short answer: "), x.prompt), x.type === "mc" ? h("ul", { class: "small" }, ...x.options.map((o, i) => h("li", {}, o, i === x.correct ? h("span", { class: "chip ok" }, "correct") : null))) : x.type === "match" ? h("ul", { class: "small" }, ...x.pairs.map((p) => h("li", {}, `${p.a} = ${p.b}`))) : h("p", { class: "small" }, `Accepted: ${x.answers.join(", ")}`))));
+    put(box, eyebrow("Connect"), h("h1", { tabindex: "-1" }, "Send to Rally"), h("p", { class: "muted" }, m.assignment.title), h("p", { class: "lede" }, "Turn what this class got wrong into a quick quiz pupils can play in Rally. Spelling and word-choice questions come from the pupils' own writing. For weak topics you write the question and the accepted answers: Feedforward will not guess an answer."),
+      st.msg ? h("p", { class: "sr", role: "status" }, st.msg) : null, h("div", { class: "actions" }, h("a", { class: "btn ghost", href: `#/assignment/${aid}` }, icon("left"), "Back to the assignment")),
+      h("section", { class: "card", "aria-labelledby": "ry-1" }, h("h2", { id: "ry-1" }, "What to include"),
+        h("label", { class: "checkrow" }, h("input", { type: "checkbox", id: "ry-sp", checked: st.spelling && m.spell.length > 0, disabled: !m.spell.length, onchange: (e) => { st.spelling = e.target.checked; st.qs = readQs(); paint(); document.getElementById("ry-sp")?.focus(); } }), h("span", {}, `Spelling questions from the class's most common errors (${m.spell.length} found)`)),
+        h("label", { class: "checkrow" }, h("input", { type: "checkbox", id: "ry-wd", checked: st.words && m.upgrade.length >= 3, disabled: m.upgrade.length < 3, onchange: (e) => { st.words = e.target.checked; st.qs = readQs(); paint(); document.getElementById("ry-wd")?.focus(); } }), h("span", {}, m.upgrade.length >= 3 ? `A matching question: plain words and stronger choices (${m.upgrade.length} found)` : "Matching question needs three or more weak words (not enough found)")),
+        h("div", { class: "row2" }, field({ id: "ry-seed", label: "Shuffle number", type: "number", min: 1, max: 9999, value: st.seed, hint: "Changes the order of choices." }), h("div", {}, h("button", { class: "btn small ghost", type: "button", onclick: () => { st.qs = readQs(); st.seed = Math.max(1, parseInt(val(box, "ry-seed"), 10) || 1); paint(); } }, "Shuffle again")))),
+      m.topics.length ? h("section", { class: "card", "aria-labelledby": "ry-2" }, h("h2", { id: "ry-2" }, "Questions for weak topics"), h("p", { class: "muted" }, "Write a question for each topic you want to check, and the answers you would accept, separated by a bar (|). Leave a topic empty to skip it."),
+        ...st.qs.map((x, i) => h("div", { class: "qform topicq" }, h("h3", {}, x.tag), field({ id: `rq-q${i}`, label: `Question about ${x.tag}`, maxlength: 400, value: x.q }), field({ id: `rq-a${i}`, label: "Accepted answers", maxlength: 300, value: x.answers, hint: "For example: 9 | nine" }))),
+        h("button", { class: "btn small", type: "button", onclick: () => { st.qs = readQs(); paint(); document.getElementById("ry-prev")?.focus(); } }, "Update the preview")) : null,
+      h("section", { class: "card", "aria-labelledby": "ry-3" }, h("h2", { id: "ry-3", tabindex: "-1" }, `Preview: ${plural(quiz.questions.length, "question")}`), h("p", { class: "muted small", id: "ry-prev", tabindex: "-1" }, "Read every question and answer before you share it. Choices that Rally would count as the same word (such as dont and don't) are never offered together."),
+        enough ? prev : h("p", { class: "muted" }, "Nothing to send yet: there are no spelling errors or weak words in the writing, and no questions written. Add a question and answers above."),
+        h("div", { class: "actions" }, h("button", { class: "btn", type: "button", disabled: !enough, onclick: () => { download(`rally-${slug(quiz.title)}.txt`, rallyText(quiz), "text/plain"); ctx.say("Quiz downloaded. In Rally, choose to import from text."); } }, icon("download"), "Download for Rally (text file)"),
+          h("button", { class: "btn ghost", type: "button", disabled: !enough, onclick: async () => { const pay = await rallyPayload(quiz); if (pay.length > RALLY_LINK_MAX) { st.msg = "That quiz is too big for a link. Download it as a file instead."; ctx.say(st.msg); return; } st.link = rallyLink(pay); paint(); document.getElementById("ry-link")?.focus(); } }, icon("copy"), "Make a link")),
+        st.link ? h("div", { class: "field" }, h("label", { for: "ry-link" }, "Link to the quiz in Rally"), h("textarea", { id: "ry-link", class: "linkbox", readonly: true, rows: 3 }, st.link), h("p", { class: "hint" }, `${st.link.length.toLocaleString("en-GB")} characters. Opens in Rally at ${RALLY_URL}. The quiz travels inside the link; Feedforward sends no pupil names, text or marks.`), h("button", { class: "btn small", type: "button", onclick: async () => ctx.say((await copyText(st.link)) ? "Link copied." : "Select the link and copy it.") }, icon("copy"), "Copy the link")) : null));
+  }
+  paint(); return box;
+}
